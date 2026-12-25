@@ -1,0 +1,20 @@
+{
+  "name": "threejs-ho-ho-hell",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Ho Ho Hell: a 3D browser action game about Santa's last chimney, in three.js",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.5"
+  }
+}

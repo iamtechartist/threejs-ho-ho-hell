@@ -1,0 +1,60 @@
+// The Naughty meter. Every vice fills it and Santa's horns grow with it; fighting clean cools it. Full, they burst through: ten seconds nothing can stop him, and one by one his presents turn to coal.
+import * as THREE from 'three/webgpu';
+import { uniform, vec3, float, positionGeometry, positionLocal, normalView, positionViewDirection, mx_noise_float, smoothstep, length } from 'three/tsl';
+import { G, mask } from './physics.js'; import { here } from './place.js';
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = (a, b, x) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); }, rnd = (a, b) => a + Math.random() * (b - a);
+export const SIN = { sip: .22, fire: .12, coal: .10, guard: .05 }, CLEAN = { imp: .05, guard: .14, bag: .025 }, RAGE = 10, COAL = [1.3, 3.5, 5.7, 7.9];
+export function makeNaughty({ P, scene, S, stage, horns, things, imps, nuts, flames, fx, sound, C, ui, small }) {
+  const { R, world } = P, a = V(), b = V(), c = V(), q = new THREE.Quaternion(), sc = V(), M = new THREE.Matrix4(), I = { n: 0, g: 0, bump: 0, rage: 0, times: 0, coals: 0, most: 0, quiet: 0, next: 0, wait: false, game: null, onRage: null, get full() { return I.rage > 0; } }, tip = (k, t) => ui.tip(k, t), HOOF = { hoof: true }; let torn = false, vg = 0, hot = 0, ache = 0, heat = 0, was = 0;
+  // ---------- light on him while it lasts: eyes, a hot edge all round him, and the coal that glows through the sack
+  const aura = uniform(0), eyes = uniform(0), sackGlow = uniform(0); { const rim = float(1).sub(normalView.dot(positionViewDirection).clamp(0, 1)).pow(2.6), edge = vec3(1.25, .17, .016).mul(rim).mul(aura), done = new Set(); for (const k in S.meshes) { const m = S.meshes[k].material; if (done.has(m)) continue; done.add(m); let e = m.emissiveNode ? m.emissiveNode.add(edge) : edge; if (/head/.test(m.name)) { const o = S.meshes[k], D = new THREE.Matrix4().multiplyMatrices(S.rest.head.M, o.skeleton.boneInverses[o.skeleton.bones.indexOf(S.bones.head)]).multiply(o.bindMatrix), s = sc.setFromMatrixScale(D).x, I_ = D.clone().invert(); for (const [x, y, z, w] of [[-.0085, 1.3375, .188, .0125], [.0845, 1.3455, .166, .0125]]) { const p = V(x, y, z).applyMatrix4(I_), r = length(positionGeometry.sub(vec3(p.x, p.y, p.z))).mul(s); e = e.add(vec3(5.2, .95, .07).mul(smoothstep(w, w * .35, r)).mul(eyes)); } } if (/sack/.test(m.name)) { const n = mx_noise_float(positionLocal.mul(7)).mul(.6).add(.55); e = e.add(vec3(2.4, .36, .025).mul(n.mul(n)).mul(sackGlow).mul(smoothstep(.62, .20, positionLocal.y))); } m.emissiveNode = e; m.needsUpdate = true; } }
+  I.aura = aura; I.eyes = eyes;
+  // ---------- horns are hard: imps, guards and the sack meet them, and the tail of his hat stays off the right one
+  const caps = horns.caps.map((o) => { const d = b.copy(o.b).sub(o.a), L = d.length(); q.setFromUnitVectors(V(0, 1, 0), d.normalize()); c.copy(o.a).add(o.b).multiplyScalar(.5); const m = P.mover([R.ColliderDesc.capsule(L / 2, o.r).setTranslation(c.x, c.y, c.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(mask(G.PART, G.IMP | G.NUT | G.BITS | G.PROP)).setFriction(.3).setRestitution(.2)]), x = { ...o, m, col: m.body.collider(0), A: V(), B: V(), la: o.a.clone().applyMatrix4(S.rest.head.inv), lb: o.b.clone().applyMatrix4(S.rest.head.inv), on: false }; m.body.setEnabled(false); S.partNames.set(x.col.handle, 'horn'); return x; }); I.caps = caps; S.springs.horns = caps.filter((x) => x.k === 'R'); S.spikes = caps; Object.assign(S.springs.horns[0], { fn: V(0, 0, -1).transformDirection(S.rest.head.inv), fA: V(), fB: V() });
+  const HR = horns.root; S.onAim = () => { HR.updateWorldMatrix(true, false); HR.matrixWorld.decompose(a, q, sc); const len = horns.caps[2].pb - horns.caps[0].pa + .36; for (const x of caps) { const on = I.g > .02 && !S.over && (x.pb - horns.caps[0].pa + .30) / len < I.g + .06; if (on !== x.on) { x.on = on; x.m.jump(); x.m.body.setEnabled(on); } x.A.copy(x.a).applyMatrix4(HR.matrixWorld); x.B.copy(x.b).applyMatrix4(HR.matrixWorld); if (on) x.m.aim(a, q); } };
+  // ---------- being bad, and being good again
+  I.sin = (k) => { if (I.rage > 0 || (I.game && I.game.st !== 'play')) return; I.n = Math.min(1, I.n + k); I.quiet = 0; I.sins = (I.sins ?? 0) + 1; ui.naughty(I.n, 'up'); if (I.n >= 1) I.wait = true; else if (I.n > .30) tip('naughty', 'He’s getting naughty. His horns are growing!'); };
+  I.clean = (k, hit) => { if (I.rage > 0 || I.wait || I.n <= 0 || (hit && S.charge > 0)) return; I.n = Math.max(0, I.n - k); ui.naughty(I.n, 'down'); if (hit && I.n > .15) tip('clean', 'Fighting without fire cools him down.'); };
+  // ---------- they burst through
+  S.onBurst = () => {
+    I.wait = false; I.rage = S.rage = RAGE; I.n = 1; I.times++; I.next = 0; heat = 1; sound.rage(); C.shake = Math.max(C.shake, 1.5); I.onRage?.(true); tip('rage', 'Nothing can stop him! But his presents are turning to coal.'); ui.rage(1);
+    for (const k of ['L', 'R']) { horns.hole(k, a); fx.burst(a, { x: 0, y: 1.2, z: 0 }, 34, 3.2); wool(a, 12); fx.puff(a, 2, .30, .9, .8); }
+    // the roar goes out over the floor in a ring of fire. It takes the imps off their feet and sends the guards back on their heels
+    const p = S.pos; for (let i = 0; i < (small ? 16 : 26); i++) { const an = i / (small ? 16 : 26) * 6.283 + rnd(-.08, .08); b.set(Math.sin(an), .05, Math.cos(an)).normalize(); a.set(p.x + b.x * .42, p.y + .16, p.z + b.z * .42); flames.emit(a, b, HOOF, 2, rnd(5.8, 8.4), .10, .92); for (let j = 0; j < 3; j++) fx.spark({ x: a.x, y: .06, z: a.z }, { x: b.x * rnd(3, 7), y: rnd(.4, 2.6), z: b.z * rnd(3, 7) }, { life: rnd(.4, .9), w: rnd(.006, .012) }); }
+    const away = (o, r) => { const X = o.x - p.x, Z = o.z - p.z, l = Math.hypot(X, Z) || 1; return { k: cl(1.15 - l / r), x: X / l, z: Z / l, l }; };
+    for (const m of imps.list) { if (!m.on || m.st === 'climb' || m.st === 'leave') continue; const w = away(m.p, 3.4); if (w.k > 0 || m.st === 'hang') imps.knock(m, 1, { x: w.x * (2.4 + 5 * w.k), y: 2.4 + 2.4 * w.k, z: w.z * (2.4 + 5 * w.k) }, 'fire'); }
+    for (const N of nuts.list) if (N.on && N.mode === 'feet') { const w = away(N.p, 3.2); if (w.k > 0) nuts.stagger(N, w); }
+    for (const t of things.list) { if (t.wait > 0 || t.fly || t.by) continue; const o = t.b.translation(), w = away(o, 2.2); if (!w.k || o.y > 1.2 || o.y < -.2) continue; const v = t.b.linvel(); t.b.setLinvel({ x: v.x + w.x * 2.4 * w.k, y: v.y + 1.3 * w.k, z: v.z + w.z * 2.4 * w.k }, true); }
+    // near the edge the roar takes him a step in
+    const r = Math.hypot(p.x, p.z); if (here.n === 1 && r > 3.7 && r < 4.75) S.push.set(-p.x / r * 2.2, 0, -p.z / r * 2.2);
+  };
+  const wool = (p, n) => { for (let i = 0; i < n; i++) fx.spark(p, { x: rnd(-1.6, 1.6), y: rnd(1, 3.2), z: rnd(-1.6, 1.6) }, { life: rnd(.5, .9), w: rnd(.004, .009), tail: .012, c: [1.1, .10, .05] }); };
+  // ---------- a present goes black in the sack, and is thrown out of the top of it, still glowing
+  function coal() {
+    const X = I.game?.coal(); if (!X) return; I.coals++; sackGlow.value = 1; S.gv += 1.3; sound.coal(I.coals); C.shake = Math.max(C.shake, .22);
+  }
+  // ---------- once a picture
+  let boot = 0, tipT = 0; S.stomped = (s) => { if (I.rage <= 0 || S.over) return; a.setFromMatrixPosition(S.bones['foot_' + s].matrixWorld); a.y = S.pos.y + .05; for (let i = 0; i < (small ? 2 : 3); i++) flames.emit(b.set(a.x + rnd(-.07, .07), a.y, a.z + rnd(-.09, .09)), c.set(rnd(-.2, .2), 1, rnd(-.2, .2)).normalize(), HOOF, 1, rnd(.9, 1.7), .22, .46); for (let i = 0; i < 6; i++) fx.spark(a, { x: rnd(-1.3, 1.3), y: rnd(.6, 2.4), z: rnd(-1.3, 1.3) }, { life: rnd(.25, .6), w: rnd(.005, .010) }); C.shake = Math.max(C.shake, .10); };
+  I.update = (dt) => {
+    I.quiet += dt; if (I.rage > 0) {
+      const t0 = RAGE - I.rage; I.rage = Math.max(0, I.rage - dt); S.rage = I.rage; const t = RAGE - I.rage; I.n = I.rage / RAGE; ui.rage(I.n); if (I.next < COAL.length && t >= COAL[I.next]) { I.next++; coal(); } for (const k of [7.4, 8.2, 9.0]) if (t0 < k && t >= k) sound.fade(); if (Math.floor(t0 * 2.2) !== Math.floor(t * 2.2)) sound.drum(ease(0, 1, t / RAGE)); if (I.game && I.game.st !== 'play') I.rage = Math.min(I.rage, .5);
+      if (I.rage <= 0) { S.rage = 0; I.n = 0; ui.rage(0); ui.naughty(0, 'end'); sound.calm(); I.onRage?.(false); for (const k of ['L', 'R']) { horns.hole(k, a); fx.puff(a, 3, .34, .25, .8); } }
+      // whoever is in his way is run over; whoever hangs on is thrown off
+      if (!S.over) { const v = S.real ?? S.speed, fx_ = Math.sin(S.face), fz = Math.cos(S.face), p = S.pos; for (const m of imps.list) { if (!m.on || m.st === 'climb' || m.st === 'fly' || m.st === 'leave' || m.mode === 'path') continue; const X = m.p.x - p.x, Z = m.p.z - p.z, l = Math.hypot(X, Z) || 1; if (m.st === 'hang' || (v > .7 && l < .80 && m.p.y > 0 && m.p.y < 1.1 && (X * fx_ + Z * fz) > .15 * l)) { imps.knock(m, 1, { x: X / l * 2.4 + fx_ * v * 1.5, y: 3.0, z: Z / l * 2.4 + fz * v * 1.5 }, 'fire'); sound.thud(.6, false, .4); C.shake = Math.max(C.shake, .35); } }
+        for (const N of nuts.list) { if (!N.on || N.mode !== 'feet' || N.st === 'in' || N.st === 'fall') continue; const X = N.p.x - p.x, Z = N.p.z - p.z, l = Math.hypot(X, Z) || 1; if (v > .9 && l < .92 && (X * fx_ + Z * fz) > .45 * l) { a.set(X / l, 0, Z / l); b.set(p.x + X * .55, .95, p.z + Z * .55); I.rammed = (I.rammed ?? 0) + 1; nuts.onHit?.(N, 'break', a, .9, b); nuts.smash(N, c.copy(a), 2.3); S.speed *= .30; S.belly.addScaledVector(a, -2.2); } } }
+      // sparks off the tips, smoke off his shoulders
+      if (!S.over) { tipT += dt * 34; while (tipT > 1) { tipT -= 1; horns.tip(Math.random() < .5 ? 'L' : 'R', a); if (I.g > .3) fx.spark(a, { x: rnd(-.4, .4), y: rnd(.5, 1.7), z: rnd(-.4, .4) }, { life: rnd(.3, .8), w: rnd(.004, .009), tail: .03 }); } if (Math.random() < dt * 6) { a.set(S.pos.x + rnd(-.26, .26), S.pos.y + 1.05, S.pos.z + rnd(-.2, .2)); fx.puff(a, 1, .26, .45, .3); } }
+    } else {
+      if (I.quiet > 7 && !I.wait) { const n = I.n; I.n = Math.max(0, I.n - dt * .011); if (n > 0 && Math.floor(n * 50) !== Math.floor(I.n * 50)) ui.naughty(I.n); }
+      // full: as soon as his hands are free he doubles up
+      if (I.n >= 1 && S.rise === null) I.wait = true; if (I.wait && (!I.game || I.game.st === 'play') && S.burst()) { sound.ache(); I.wait = false; I.up = true; }
+    }
+    I.most = Math.max(I.most, I.n);
+    // ---------- horns follow the meter: first two tents in the cloth, then the tips, then more and more of them. Full, they shoot out
+    const n = I.rage > 0 ? 1 : I.n, up = I.rage > 0 ? 1 : n < .30 ? 0 : .24 + .34 * ease(.30, 1, n), k = I.rage > 0 ? 210 : 46, d = I.rage > 0 ? 17 : 11, h = Math.min(dt, 1 / 30); vg += ((up - I.g) * k - vg * d) * h; I.g = cl(I.g + vg * h, 0, 1.0); if (I.g >= 1 || I.g <= 0) vg = 0; if (!torn && I.g > .165) { torn = true; sound.rip(); for (const s of ['L', 'R']) { horns.hole(s, a); wool(a, 14); } } else if (torn && I.g < .10) torn = false;
+    const bp = I.rage > 0 ? .45 : torn ? .55 : cl(ease(.05, .30, n)) * (1 - .35 * ease(.10, .165, I.g)); I.bump += (bp - I.bump) * (1 - Math.exp(-dt * (torn ? 20 : 5))); ache = S.rise !== null && S.rise < S.LAYER.Rage.burst ? ache + dt : 0; horns.set(I.g < .002 ? 0 : I.g, cl(I.bump + (ache ? .30 * ease(0, .5, ache) + .10 * Math.sin(ache * 42) : 0)));
+    const T = I.rage > 0 ? .72 + .28 * Math.sin(P.time * 9) * Math.sin(P.time * 5.3 + 1) : I.n * I.n * .35, e = 1 - Math.exp(-dt * (I.rage > 0 ? 14 : 3)), low = I.rage > 0 && I.rage < 2.6 ? .55 + .45 * Math.sin(P.time * 17) : 1; hot += (T * low - hot) * e; horns.hot.value = hot * 1.35; aura.value += ((I.rage > 0 ? low : 0) - aura.value) * e; eyes.value += ((I.rage > 0 || ache ? 1 : 0) - eyes.value) * e; sackGlow.value *= Math.exp(-1.7 * dt);
+  };
+  I.reset = () => { Object.assign(I, { n: 0, g: 0, bump: 0, rage: 0, next: 0, wait: false, quiet: 0 }); S.rage = 0; S.rise = null; vg = hot = ache = 0; torn = false; aura.value = eyes.value = sackGlow.value = 0; horns.set(0, 0); horns.hot.value = 0; ui.rage(0); ui.naughty(0); };
+  I.HOOF = HOOF; return I;
+}
